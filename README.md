@@ -15,14 +15,32 @@ the API, so it counts selective-sync and online-only files too.
    - **Scoped access**, **App folder** (no file access is needed).
    - *Permissions*: `account_info.read` (enabled by default).
    - *Settings → OAuth 2 → Redirect URIs*: `http://localhost:47823/`
-2. Put the app's **App key** in the widget settings (`Dropbox app key`).
+2. Enter the app's **App key** in the panel: open it, click the pencil next to
+   **App key** (or press `a`), paste the key and press Enter. An empty key
+   clears it. Omarchy has no settings screen for widget options, so you can
+   also set it from a terminal:
+
+   ```sh
+   omarchy bar set lbssousa.dropbox appKey <your-app-key>
+   ```
+
    No app secret is needed: authorization uses PKCE.
-3. Open the panel and click **Connect account to read the real quota**
-   (or `omarchy-shell omarchy.dropbox connectQuota`), then allow access in the
+3. In the panel, click **Connect account to read the real quota**
+   (or `omarchy-shell lbssousa.dropbox connectQuota`), then allow access in the
    browser.
 
 Without an app key the widget behaves like the built-in one and labels the
 quota as a plan estimate.
+
+## Tray icon
+
+Like the built-in widget, this one stands in for the Dropbox client's own tray
+icon, so it hides that icon. Omarchy only does this next to its built-in widget,
+so the plugin keeps the icon's id (`dropbox-client-<pid>`, which changes each
+time Dropbox starts) in `omarchy.tray`'s `hidden` list, dropping ids from
+earlier runs. To show the icon again, unhide it in the tray's manage popup or
+run `omarchy bar set omarchy.tray hidden '[]' --json` (it comes back hidden the
+next time Dropbox starts while the widget is enabled).
 
 ## Storage
 
@@ -33,7 +51,7 @@ quota as a plan estimate.
 - Last reading: `~/.cache/lbssousa.dropbox/space.json`, refreshed every 10 min;
   on network errors the last reading is kept and marked stale.
 
-`omarchy-shell omarchy.dropbox disconnectQuota` (or `just disconnect`) forgets
+`omarchy-shell lbssousa.dropbox disconnectQuota` (or `just disconnect`) forgets
 all of them.
 
 ## Development

@@ -10,8 +10,8 @@ import "Model.js" as Model
 
 Panel {
   id: root
-  moduleName: "omarchy.dropbox"
-  ipcTarget: "omarchy.dropbox"
+  moduleName: "lbssousa.dropbox"
+  ipcTarget: "lbssousa.dropbox"
   manageIpc: false
 
   // Items inside the panel's lazily built content, null until it first
@@ -19,12 +19,16 @@ Panel {
   readonly property Item panelFlick: panel.loadedContent ? panel.loadedContent.panelFlick : null
   readonly property Item hero: panel.loadedContent ? panel.loadedContent.hero : null
   readonly property Item fileColumn: panel.loadedContent ? panel.loadedContent.fileColumn : null
+  readonly property Item appKeyField: panel.loadedContent ? panel.loadedContent.appKeyField : null
 
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
   property string focusSection: "login"
   property int fileIndex: 0
   property bool cursorActive: false
   property int phraseIndex: 0
+  // Inline editor for the Dropbox app key: Omarchy has no settings screen
+  // that renders a manifest schema, so the panel edits the setting itself.
+  property bool editingAppKey: false
   readonly property var syncDisplay: Model.syncDetails(dropbox.statusText, Commons.I18n.formatNumber, Commons.I18n.t)
 
   readonly property var activePhrases: [
@@ -140,10 +144,49 @@ Panel {
     }
   }
 
+  // Writes values over this widget's shell.json entry, keeping its other
+  // settings (updateEntryInline replaces the whole entry). An undefined or
+  // empty value removes its key.
+  function persistSettings(values) {
+    var entry = { id: root.moduleName }
+    for (var existing in root.settings) if (existing !== "id") entry[existing] = root.settings[existing]
+    for (var key in values) {
+      if (values[key] === undefined || values[key] === "") delete entry[key]
+      else entry[key] = values[key]
+    }
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function startEditingAppKey() {
+    editingAppKey = true
+    Qt.callLater(function() {
+      if (!root.appKeyField) return
+      root.appKeyField.text = dropbox.appKey
+      root.appKeyField.selectAll()
+      root.appKeyField.forceActiveFocus()
+      scrollItemIntoView(root.appKeyField)
+    })
+  }
+
+  function cancelEditingAppKey() {
+    if (!editingAppKey) return
+    editingAppKey = false
+    Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
+  }
+
+  function commitAppKey() {
+    var key = root.appKeyField ? String(root.appKeyField.text || "").trim() : ""
+    if (key !== dropbox.appKey) persistSettings({ appKey: key })
+    cancelEditingAppKey()
+  }
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) {
+  onOpenedChanged: if (!opened) cancelEditingAppKey()
+  else {
     cursorActive = false
     if (panelFlick) panelFlick.contentY = 0
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
@@ -215,8 +258,10 @@ Panel {
       property alias panelFlick: panelFlick
       property alias hero: hero
       property alias fileColumn: fileColumn
+      property alias appKeyField: appKeyField
       implicitHeight: column.implicitHeight
       anchors.fill: parent
+      blocked: root.editingAppKey
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
         root.moveCursor(dx, dy)
@@ -228,6 +273,7 @@ Panel {
         if (t === "r" || t === "R") dropbox.refresh()
         else if (t === "l" || t === "L") dropbox.login()
         else if (t === "p" || t === "P") root.toggleRunning()
+        else if ((t === "a" || t === "A") && dropbox.authenticated) root.startEditingAppKey()
       }
 
       Flickable {
@@ -374,23 +420,111 @@ Panel {
               Text {
                 id: quotaNote
                 readonly property bool canConnect: dropbox.spaceApiConfigured && !dropbox.spaceConnected && !dropbox.spaceAuthorizing
+                // Without an app key the note leads to the key editor below.
+                readonly property bool canSetKey: !dropbox.spaceApiConfigured && !root.editingAppKey
+                readonly property bool actionable: canConnect || canSetKey
                 visible: text !== ""
                 width: parent.width
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 text: Model.quotaNote(dropbox.quotaSource, dropbox.spaceApiConfigured, dropbox.spaceConnected, dropbox.spaceError, Commons.I18n.t)
-                color: quotaMouse.containsMouse && canConnect ? root.foreground : root.dim
+                color: quotaMouse.containsMouse && actionable ? root.foreground : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
-                font.underline: canConnect
+                font.underline: actionable
 
                 MouseArea {
                   id: quotaMouse
                   anchors.fill: parent
                   hoverEnabled: true
-                  enabled: quotaNote.canConnect
+                  enabled: quotaNote.actionable
                   cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                  onClicked: dropbox.connectSpace()
+                  onClicked: quotaNote.canConnect ? dropbox.connectSpace() : root.startEditingAppKey()
+                }
+              }
+
+              // The Dropbox app key, shown with an edit button, or the field
+              // that edits it. Enter saves, Escape cancels, an empty key clears it.
+              Item {
+                visible: !root.editingAppKey
+                width: parent.width
+                implicitHeight: Math.max(appKeyLabel.implicitHeight, appKeyEdit.height)
+
+                InfoLabel {
+                  id: appKeyLabel
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: Commons.I18n.t("dropbox.appKey", "App key")
+                }
+
+                InfoValue {
+                  anchors.left: appKeyLabel.right
+                  anchors.right: appKeyEdit.left
+                  anchors.leftMargin: Style.space(8)
+                  anchors.rightMargin: Style.space(4)
+                  anchors.verticalCenter: parent.verticalCenter
+                  horizontalAlignment: Text.AlignRight
+                  text: dropbox.spaceApiConfigured ? dropbox.appKey : Commons.I18n.t("dropbox.appKeyNotSet", "Not set")
+                  color: dropbox.spaceApiConfigured ? root.foreground : root.dim
+                }
+
+                PanelActionButton {
+                  id: appKeyEdit
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  iconText: "󰏫"
+                  fontSize: Style.font.bodySmall
+                  tooltipText: Commons.I18n.t("dropbox.editAppKey", "Edit Dropbox app key (a)")
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  onClicked: root.startEditingAppKey()
+                }
+              }
+
+              TextField {
+                id: appKeyField
+                visible: root.editingAppKey
+                width: parent.width
+                trailingPadding: appKeyActions.width + Style.space(8)
+                placeholderText: Commons.I18n.t("dropbox.appKeyPlaceholder", "Dropbox app key")
+                foreground: root.foreground
+                font.family: root.fontFamily
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Escape) {
+                    root.cancelEditingAppKey()
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    root.commitAppKey()
+                    event.accepted = true
+                  }
+                }
+
+                Row {
+                  id: appKeyActions
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.space(4)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(2)
+
+                  PanelActionButton {
+                    iconText: "󰄬"
+                    fontSize: Style.font.bodySmall
+                    tooltipText: Commons.I18n.t("common.save", "Save")
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    onClicked: root.commitAppKey()
+                  }
+
+                  PanelActionButton {
+                    iconText: "✕"
+                    fontSize: Style.font.bodySmall
+                    tooltipText: Commons.I18n.t("common.cancel", "Cancel")
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    onClicked: root.cancelEditingAppKey()
+                  }
                 }
               }
             }

@@ -160,7 +160,7 @@ function quotaNote(quotaSource, apiConfigured, connected, error, tr) {
   if (quotaSource === "api") {
     return error ? t("dropbox.quotaStale", "Account quota (last reading: %1)").replace("%1", error) : ""
   }
-  if (!apiConfigured) return quotaSource === "plan" ? t("dropbox.quotaPlanEstimate", "Plan estimate — set a Dropbox app key in the widget settings to read the real quota") : ""
+  if (!apiConfigured) return quotaSource === "plan" ? t("dropbox.quotaPlanEstimate", "Plan estimate — set a Dropbox app key to read the real quota") : ""
   if (connected) return error ? t("dropbox.quotaApiError", "Couldn't read account quota: %1").replace("%1", error) : ""
   var connect = t("dropbox.quotaConnect", "Connect account to read the real quota")
   return error ? error + " — " + connect : connect

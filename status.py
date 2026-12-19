@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import heapq
+import re
 from pathlib import Path
 
 import dropbox_api
@@ -118,7 +119,7 @@ def account_space(app_key):
 
 def run_authorize(app_key):
   if not app_key:
-    print("Set the Dropbox app key in the widget settings first", file=sys.stderr)
+    print("Set the Dropbox app key first: in the panel, or with omarchy bar set lbssousa.dropbox appKey <key>", file=sys.stderr)
     return 2
   try:
     dropbox_api.authorize(app_key, emit=lambda url: print(url, flush=True))
@@ -129,6 +130,41 @@ def run_authorize(app_key):
   return 0
 
 
+# The desktop client's tray item id carries its pid ("dropbox-client-1563"),
+# so a hidden entry goes stale every time Dropbox restarts.
+TRAY_ITEM_ID = re.compile(r"^dropbox-client-\d+$")
+
+
+def hide_tray_item(item_id):
+  """Keep Dropbox's own tray icon in omarchy.tray's hidden list, as the
+  built-in Dropbox widget does: the widget already shows the same thing.
+  Drops ids from earlier Dropbox runs and leaves other hidden items alone."""
+  if not TRAY_ITEM_ID.match(item_id):
+    print(f"not a Dropbox tray item id: {item_id}", file=sys.stderr)
+    return 2
+  try:
+    current = subprocess.run(["omarchy", "bar", "get", "omarchy.tray", "hidden"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+  except (OSError, subprocess.SubprocessError) as error:
+    print(f"omarchy bar get failed: {error}", file=sys.stderr)
+    return 1
+  try:
+    hidden = json.loads(current) if current else []
+  except json.JSONDecodeError:
+    hidden = []
+  if not isinstance(hidden, list):
+    hidden = []
+  wanted = [entry for entry in hidden if not (isinstance(entry, str) and TRAY_ITEM_ID.match(entry))]
+  wanted.append(item_id)
+  if wanted == hidden:
+    return 0
+  result = subprocess.run(["omarchy", "bar", "set", "omarchy.tray", "hidden", json.dumps(wanted), "--json"],
+                          capture_output=True, text=True, timeout=10)
+  if result.returncode != 0:
+    print(result.stderr.strip() or "omarchy bar set failed", file=sys.stderr)
+  return result.returncode
+
+
 def main():
   args = sys.argv[1:]
   app_key = os.environ.get("DROPBOX_APP_KEY", "").strip()
@@ -136,6 +172,9 @@ def main():
     index = args.index("--app-key")
     app_key = (args[index + 1] if index + 1 < len(args) else "").strip()
     del args[index:index + 2]
+  if "--hide-tray-item" in args:
+    index = args.index("--hide-tray-item")
+    sys.exit(hide_tray_item(args[index + 1] if index + 1 < len(args) else ""))
   if "--authorize" in args:
     sys.exit(run_authorize(app_key))
   if "--disconnect" in args:

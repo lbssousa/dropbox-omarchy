@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.SystemTray
 import qs.Commons
 import "Model.js" as Model
 
@@ -59,6 +60,42 @@ Item {
   property string _controlError: ""
   property string _authOutput: ""
   property bool _authUrlOpened: false
+
+  // Dropbox's own tray icon ("dropbox-client-<pid>"), which this widget
+  // stands in for. Omarchy hides it only next to its built-in widget, so the
+  // clone keeps it in omarchy.tray's hidden list itself; its id changes on
+  // every Dropbox restart.
+  readonly property string trayItemId: {
+    var values = SystemTray.items.values
+    for (var i = 0; i < values.length; i++) {
+      var id = String(values[i].id || "")
+      if (/^dropbox-client-\d+$/.test(id)) return id
+    }
+    return ""
+  }
+  property string _hiddenTrayItemId: ""
+  onTrayItemIdChanged: if (trayItemId !== "" && trayItemId !== _hiddenTrayItemId) hideTrayTimer.restart()
+
+  Timer {
+    id: hideTrayTimer
+    interval: 1000
+    onTriggered: {
+      if (root.trayItemId === "" || trayHideProcess.running) return
+      trayHideProcess.itemId = root.trayItemId
+      trayHideProcess.command = ["python3", root.helperPath, "--hide-tray-item", root.trayItemId]
+      trayHideProcess.running = true
+    }
+  }
+
+  Process {
+    id: trayHideProcess
+    property string itemId: ""
+    stderr: StdioCollector { id: trayHideError }
+    onExited: function(exitCode) {
+      if (exitCode === 0) root._hiddenTrayItemId = itemId
+      else console.warn("lbssousa.dropbox: could not hide the Dropbox tray icon: " + trayHideError.text)
+    }
+  }
 
   onAppKeyChanged: delayedRefresh.restart()
   // Opening the panel is what brings the stored bytes and recent files up to date.
@@ -148,7 +185,7 @@ Item {
   // Browser OAuth flow that lets status.py read the real account quota.
   function connectSpace() {
     if (!spaceApiConfigured) {
-      actionStatus = I18n.t("dropbox.spaceNeedsAppKey", "Set your Dropbox app key in the widget settings first")
+      actionStatus = I18n.t("dropbox.spaceNeedsAppKey", "Set your Dropbox app key in the panel first (press a)")
       actionStatusTimer.restart()
       return
     }
